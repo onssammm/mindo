@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>실시간 물가지수 대시보드</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        :root { --navy: #1e293b; --green: #22c55e; }
+        body { background-color: #f8fafc; font-family: 'Pretendard', sans-serif; }
+        .card { background: white; border-radius: 12px; border: 1px solid #e2e8f0; }
+        .loading-spinner { border: 3px solid #f3f3f3; border-top: 3px solid #1e293b; border-radius: 50%; width: 20px; height: 20px; animation: spin 1s linear infinite; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body>
+
+    <header class="bg-[#1e293b] text-white p-6 shadow-lg">
+        <div class="max-w-7xl mx-auto flex justify-between items-center">
+            <div>
+                <h1 class="text-2xl font-bold flex items-center gap-2">
+                    <i data-lucide="trending-up" class="text-green-400"></i>
+                    건설 실무 물가지수 대시보드
+                </h1>
+                <p class="text-sm text-slate-400">한국은행 ECOS 데이터 실시간 연동</p>
+            </div>
+            <div id="last-updated" class="text-sm text-slate-300">데이터를 불러오는 중...</div>
+        </div>
+    </header>
+
+    <main class="max-w-7xl mx-auto p-6 space-y-8">
+        <section class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+            <div class="card p-6">
+                <div class="flex justify-between text-slate-500 mb-2 font-medium">소비자물가(CPI) <i data-lucide="shopping-bag"></i></div>
+                <div class="text-3xl font-bold text-navy" id="cpi-val">---</div>
+                <div class="text-xs mt-2 text-slate-400" id="cpi-date">-</div>
+            </div>
+            <div class="card p-6">
+                <div class="flex justify-between text-slate-500 mb-2 font-medium">생산자물가(PPI) <i data-lucide="factory"></i></div>
+                <div class="text-3xl font-bold text-navy" id="ppi-val">---</div>
+                <div class="text-xs mt-2 text-slate-400" id="ppi-date">-</div>
+            </div>
+            <div class="card p-6 border-l-4 border-green-500">
+                <div class="flex justify-between text-slate-500 mb-2 font-medium">원/달러 환율 <i data-lucide="dollar-sign"></i></div>
+                <div class="text-3xl font-bold text-navy" id="usd-val">---</div>
+                <div class="text-xs mt-2 text-slate-400" id="usd-date">-</div>
+            </div>
+            <div class="card p-6 border-l-4 border-green-500">
+                <div class="flex justify-between text-slate-500 mb-2 font-medium">원/유로 환율 <i data-lucide="euro"></i></div>
+                <div class="text-3xl font-bold text-navy" id="eur-val">---</div>
+                <div class="text-xs mt-2 text-slate-400" id="eur-date">-</div>
+            </div>
+        </section>
+
+        <section class="card p-8">
+            <h2 class="text-xl font-bold text-navy mb-6 flex items-center gap-2">
+                <i data-lucide="bar-chart-3"></i> 최근 12개월 추이
+            </h2>
+            <div class="h-[450px]">
+                <canvas id="mainChart"></canvas>
+            </div>
+        </section>
+    </main>
+
+    <script>
+        const API_KEY = 'B8N5BMG2QXB3GVWZ6RAU';
+        let mainChart;
+
+        // 아이콘 초기화
+        lucide.createIcons();
+
+        // 날짜 계산 (최근 1년)
+        const today = new Date();
+        const lastYear = new Date(today.getFullYear() - 1, today.getMonth());
+        const formatDate = (date) => date.toISOString().slice(0, 7).replace('-', '');
+
+        const startDt = formatDate(lastYear);
+        const endDt = formatDate(today);
+
+        async function fetchData(code, itemCode1) {
+            const url = `https://ecos.bok.or.kr/api/StatisticSearch/${API_KEY}/json/ko/1/12/${code}/M/${startDt}/${endDt}/${itemCode1}`;
+            try {
+                const res = await fetch(url);
+                const json = await res.json();
+                return json.StatisticSearch.row;
+            } catch (e) { return null; }
+        }
+
+        async function initDashboard() {
+            // 1. 데이터 가져오기 (CPI, PPI, USD, EUR)
+            const cpiData = await fetchData('901Y009', '0'); // 소비자물가
+            const ppiData = await fetchData('901Y001', '0'); // 생산자물가
+            const usdData = await fetchData('041Y001', '0000001'); // 달러
+            const eurData = await fetchData('041Y001', '0000002'); // 유로
+
+            // 2. 상단 카드 업데이트
+            if(cpiData) updateCard('cpi', cpiData);
+            if(ppiData) updateCard('ppi', ppiData);
+            if(usdData) updateCard('usd', usdData);
+            if(eurData) updateCard('eur', eurData);
+
+            document.getElementById('last-updated').innerText = `최종 확인: ${new Date().toLocaleString()}`;
+
+            // 3. 차트 그리기
+            renderChart(cpiData, ppiData);
+        }
+
+        function updateCard(id, data) {
+            const latest = data[data.length - 1];
+            document.getElementById(`${id}-val`).innerText = parseFloat(latest.DATA_VALUE).toLocaleString();
+            document.getElementById(`${id}-date`).innerText = `${latest.TIME.slice(0,4)}년 ${latest.TIME.slice(4,6)}월 기준`;
+        }
+
+        function renderChart(cpi, ppi) {
+            const ctx = document.getElementById('mainChart').getContext('2d');
+            const labels = cpi.map(d => `${d.TIME.slice(4,6)}월`);
+            
+            mainChart = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: labels,
+                    datasets: [
+                        {
+                            label: '소비자물가지수(CPI)',
+                            data: cpi.map(d => d.DATA_VALUE),
+                            borderColor: '#1e293b',
+                            backgroundColor: 'rgba(30, 41, 59, 0.1)',
+                            fill: true,
+                            tension: 0.3
+                        },
+                        {
+                            label: '생산자물가지수(PPI)',
+                            data: ppi.map(d => d.DATA_VALUE),
+                            borderColor: '#22c55e',
+                            borderDash: [5, 5],
+                            fill: false,
+                            tension: 0.3
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { position: 'bottom' } },
+                    scales: { y: { grid: { color: '#f1f5f9' } } }
+                }
+            });
+        }
+
+        initDashboard();
+    </script>
+</body>
+</html>
